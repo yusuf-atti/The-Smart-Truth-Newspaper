@@ -7,11 +7,14 @@ import {
   Check,
   ExternalLink,
   Loader2,
+  LogIn,
   MessageSquare,
   Share2,
+  Trash2,
 } from 'lucide-react';
 import { Article, FontScale, ReaderComment } from '../types/news';
 import { GroundingSource } from '../types/features';
+import { callNewsroomApi, fallbackSourceBot } from '../lib/aiClient';
 import { EditorialImage } from './EditorialImage';
 
 interface ArticleReaderProps {
@@ -25,7 +28,11 @@ interface ArticleReaderProps {
   fontScale: FontScale;
   onChangeFontScale: (scale: FontScale) => void;
   comments: ReaderComment[];
-  onAddComment: (articleId: string, authorName: string, content: string) => void;
+  onAddComment: (articleId: string, authorName: string, content: string) => Promise<void> | void;
+  onDeleteComment?: (commentId: string) => Promise<void> | void;
+  currentUserId?: string;
+  currentUserName?: string;
+  onOpenAuth: () => void;
 }
 
 const FONT_SIZE_CLASS: Record<FontScale, string> = {
@@ -50,12 +57,17 @@ export function ArticleReader({
   onChangeFontScale,
   comments,
   onAddComment,
+  onDeleteComment,
+  currentUserId,
+  currentUserName,
+  onOpenAuth,
 }: ArticleReaderProps) {
   const [readProgress, setReadProgress] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [commentAuthor, setCommentAuthor] = useState('');
+  const [commentAuthor, setCommentAuthor] = useState(currentUserName ?? '');
   const [commentBody, setCommentBody] = useState('');
   const [commentError, setCommentError] = useState('');
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
   const [sourceBotLoading, setSourceBotLoading] = useState(false);
   const [sourceBotError, setSourceBotError] = useState('');
   const [sourceBotResult, setSourceBotResult] = useState<{
@@ -69,20 +81,24 @@ export function ArticleReader({
     setSourceBotError('');
   }, [article.id]);
 
+  useEffect(() => {
+    if (currentUserName) {
+      setCommentAuthor(currentUserName);
+    }
+  }, [currentUserName]);
+
   const handleRunInlineSourceBot = async () => {
     setSourceBotLoading(true);
     setSourceBotError('');
     try {
-      const res = await fetch('/api/ai/source-bot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await callNewsroomApi(
+        '/api/ai/source-bot',
+        {
           title: article.title,
           content: article.body.join('\n') || article.subtitle,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر جلب المراجع.');
+        },
+        () => fallbackSourceBot(article.title)
+      );
       setSourceBotResult(data);
     } catch (err) {
       setSourceBotError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -124,9 +140,13 @@ export function ArticleReader({
     }
   };
 
-  const handleCommentSubmit = (e: FormEvent) => {
+  const handleCommentSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const cleanName = commentAuthor.trim();
+    if (!currentUserId) {
+      onOpenAuth();
+      return;
+    }
+    const cleanName = (commentAuthor || currentUserName || '').trim();
     const cleanBody = commentBody.trim();
     if (cleanName.length < 2) {
       setCommentError('يرجى كتابة اسمك (حرفان على الأقل).');
@@ -137,9 +157,17 @@ export function ArticleReader({
       return;
     }
     setCommentError('');
-    onAddComment(article.id, cleanName, cleanBody);
-    setCommentAuthor('');
-    setCommentBody('');
+    setCommentSubmitting(true);
+    try {
+      await onAddComment(article.id, cleanName, cleanBody);
+      setCommentBody('');
+    } catch (err) {
+      setCommentError(
+        err instanceof Error ? err.message : 'تعذر نشر التعليق حالياً.'
+      );
+    } finally {
+      setCommentSubmitting(false);
+    }
   };
 
   return (
@@ -356,51 +384,73 @@ export function ArticleReader({
                 </span>
               </div>
 
-              <form onSubmit={handleCommentSubmit} className="space-y-4 pb-8 border-b border-neutral-200 dark:border-neutral-800">
-                <div>
-                  <label
-                    htmlFor="comment-name"
-                    className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
-                  >
-                    الاسم
-                  </label>
-                  <input
-                    id="comment-name"
-                    type="text"
-                    value={commentAuthor}
-                    onChange={(e) => setCommentAuthor(e.target.value)}
-                    placeholder="اكتب اسمك الكامل"
-                    className="w-full sm:max-w-sm px-3.5 py-2.5 text-sm bg-neutral-50 dark:bg-[#141416] border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-white focus:border-neutral-950 dark:focus:border-neutral-300 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="comment-content"
-                    className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
-                  >
-                    شاركنا رأيك في الخبر
-                  </label>
-                  <textarea
-                    id="comment-content"
-                    rows={3}
-                    value={commentBody}
-                    onChange={(e) => setCommentBody(e.target.value)}
-                    placeholder="اكتب تعليقاً موضوعياً يحترم آداب الحوار..."
-                    className="w-full px-3.5 py-2.5 text-sm bg-neutral-50 dark:bg-[#141416] border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-white focus:border-neutral-950 dark:focus:border-neutral-300 focus:outline-none"
-                  />
-                </div>
-                {commentError && (
-                  <p role="alert" className="text-xs text-[#991B1B] dark:text-red-400">
-                    {commentError}
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 text-xs sm:text-sm font-medium text-white bg-neutral-950 hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 transition-colors min-h-[40px]"
+              {currentUserId ? (
+                <form
+                  onSubmit={(e) => void handleCommentSubmit(e)}
+                  className="space-y-4 pb-8 border-b border-neutral-200 dark:border-neutral-800"
                 >
-                  نشر التعليق
-                </button>
-              </form>
+                  <div>
+                    <label
+                      htmlFor="comment-name"
+                      className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
+                    >
+                      الاسم الظاهر
+                    </label>
+                    <input
+                      id="comment-name"
+                      type="text"
+                      maxLength={80}
+                      value={commentAuthor}
+                      onChange={(e) => setCommentAuthor(e.target.value)}
+                      placeholder="اكتب اسمك الكامل"
+                      className="w-full sm:max-w-sm px-3.5 py-2.5 text-sm bg-neutral-50 dark:bg-[#141416] border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-white focus:border-neutral-950 dark:focus:border-neutral-300 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="comment-content"
+                      className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
+                    >
+                      شاركنا رأيك في الخبر
+                    </label>
+                    <textarea
+                      id="comment-content"
+                      rows={3}
+                      maxLength={1000}
+                      value={commentBody}
+                      onChange={(e) => setCommentBody(e.target.value)}
+                      placeholder="اكتب تعليقاً موضوعياً يحترم آداب الحوار..."
+                      className="w-full px-3.5 py-2.5 text-sm bg-neutral-50 dark:bg-[#141416] border border-neutral-300 dark:border-neutral-700 text-neutral-950 dark:text-white focus:border-neutral-950 dark:focus:border-neutral-300 focus:outline-none"
+                    />
+                  </div>
+                  {commentError && (
+                    <p role="alert" className="text-xs text-[#991B1B] dark:text-red-400">
+                      {commentError}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={commentSubmitting}
+                    className="px-5 py-2.5 text-xs sm:text-sm font-medium text-white bg-neutral-950 hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 transition-colors min-h-[40px] disabled:opacity-60"
+                  >
+                    {commentSubmitting ? 'جارٍ النشر...' : 'نشر التعليق'}
+                  </button>
+                </form>
+              ) : (
+                <div className="p-5 mb-2 bg-[#F7F7F6] dark:bg-[#141416] border border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-4">
+                  <p className="text-sm text-neutral-700 dark:text-neutral-300">
+                    سجّل دخولك أو أنشئ حساب قارئ بنقرة واحدة للمشاركة في التعليقات على هذا الخبر.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenAuth}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#991B1B] hover:bg-[#7F1D1D] dark:bg-red-700 dark:hover:bg-red-600 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+                  >
+                    <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>دخول / تسجيل</span>
+                  </button>
+                </div>
+              )}
 
               {comments.length === 0 ? (
                 <p className="py-6 text-sm text-neutral-500 dark:text-neutral-400">
@@ -414,9 +464,21 @@ export function ArticleReader({
                         <span className="font-semibold text-neutral-950 dark:text-white">
                           {c.authorName}
                         </span>
-                        <span className="text-neutral-500 dark:text-neutral-400 tabular-nums">
-                          {c.createdAt}
-                        </span>
+                        <div className="flex items-center gap-3">
+                          <span className="text-neutral-500 dark:text-neutral-400 tabular-nums">
+                            {c.createdAt}
+                          </span>
+                          {currentUserId && c.authorId === currentUserId && onDeleteComment && (
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteComment(c.id)}
+                              aria-label="حذف التعليق"
+                              className="text-neutral-400 hover:text-[#991B1B] dark:hover:text-red-400 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed">
                         {c.content}

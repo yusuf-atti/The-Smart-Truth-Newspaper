@@ -2,6 +2,7 @@ import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
+  Mail,
   Moon,
   RefreshCw,
   Search,
@@ -24,6 +25,7 @@ interface EditionBarProps {
   onToggleTheme: () => void;
   isRefreshing: boolean;
   onRefresh: () => void;
+  onOpenSubscribe: () => void;
 }
 
 export function EditionBar({
@@ -40,6 +42,7 @@ export function EditionBar({
   onToggleTheme,
   isRefreshing,
   onRefresh,
+  onOpenSubscribe,
 }: EditionBarProps) {
   const currentBreaking =
     breakingItems.length > 0
@@ -106,6 +109,15 @@ export function EditionBar({
           >
             <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
             <span>المحفوظات{savedCount > 0 ? ` (${savedCount})` : ''}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSubscribe}
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 rounded-sm transition-colors whitespace-nowrap shrink-0 min-h-[36px]"
+          >
+            <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>النشرة</span>
           </button>
 
           <button

@@ -62,6 +62,7 @@ export interface BreakingItem {
 export interface ReaderComment {
   id: string;
   articleId: string;
+  authorId?: string;
   authorName: string;
   content: string;
   createdAt: string;

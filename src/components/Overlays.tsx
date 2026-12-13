@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { Bookmark, Check, Trash2, X } from 'lucide-react';
 import { Article } from '../types/news';
 
@@ -106,6 +106,9 @@ export function SavedDrawer({
 interface SubscribeModalProps {
   open: boolean;
   onClose: () => void;
+  defaultEmail?: string;
+  initialDigests?: string[];
+  onSaveDigests?: (digests: string[]) => Promise<void> | void;
 }
 
 const DIGEST_OPTIONS = [
@@ -114,11 +117,28 @@ const DIGEST_OPTIONS = [
   { id: 'investigations', label: 'حصاد التحقيقات الأسبوعي', desc: 'أعمق الملفات الاستقصائية ومقالات الرأي كل جمعة' },
 ];
 
-export function SubscribeModal({ open, onClose }: SubscribeModalProps) {
-  const [email, setEmail] = useState('');
-  const [selectedDigests, setSelectedDigests] = useState<string[]>(['morning']);
+export function SubscribeModal({
+  open,
+  onClose,
+  defaultEmail,
+  initialDigests,
+  onSaveDigests,
+}: SubscribeModalProps) {
+  const [email, setEmail] = useState(defaultEmail ?? '');
+  const [selectedDigests, setSelectedDigests] = useState<string[]>(
+    initialDigests && initialDigests.length > 0 ? initialDigests : ['morning']
+  );
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      if (defaultEmail) setEmail(defaultEmail);
+      if (initialDigests && initialDigests.length > 0) {
+        setSelectedDigests(initialDigests);
+      }
+    }
+  }, [open, defaultEmail, initialDigests]);
 
   if (!open) return null;
 
@@ -128,7 +148,7 @@ export function SubscribeModal({ open, onClose }: SubscribeModalProps) {
     );
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = email.trim();
     if (!trimmed || !trimmed.includes('@') || !trimmed.includes('.')) {
@@ -140,12 +160,16 @@ export function SubscribeModal({ open, onClose }: SubscribeModalProps) {
       return;
     }
     setError('');
-    setSubmitted(true);
+    try {
+      await onSaveDigests?.(selectedDigests);
+      setSubmitted(true);
+    } catch {
+      setError('تعذر حفظ اشتراك النشرة حالياً، يرجى المحاولة مجدداً.');
+    }
   };
 
   const handleResetAndClose = () => {
     setSubmitted(false);
-    setEmail('');
     setError('');
     onClose();
   };

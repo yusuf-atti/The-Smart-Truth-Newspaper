@@ -1,0 +1,340 @@
+{
+  "entities": {
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Private reader account profile, preferences, and newsletter subscriptions isolated per authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Reader display name shown on comments and audience ideas."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Private email address (PII, owner-only access)."
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Reader primary city for local news personalization."
+        },
+        "preferredCategories": {
+          "type": "array",
+          "description": "Bounded list (max 12) of favorite newspaper section IDs."
+        },
+        "preferredCities": {
+          "type": "array",
+          "description": "Bounded list (max 12) of preferred Saudi cities for Tell Me the Truth."
+        },
+        "readingDepth": {
+          "type": "string",
+          "enum": ["brief", "balanced", "deep"],
+          "description": "Preferred reading depth for front-page prioritization."
+        },
+        "adaptiveLens": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Active interest lens for Adaptive Headlines."
+        },
+        "adaptiveActive": {
+          "type": "boolean",
+          "description": "Whether Adaptive Headlines are enabled on the Front Page."
+        },
+        "personalizationEnabled": {
+          "type": "boolean",
+          "description": "Whether Tell Me the Truth front-page personalization is enabled."
+        },
+        "newsletterDigests": {
+          "type": "array",
+          "description": "Bounded list (max 5) of subscribed newsletter digest IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "city",
+        "preferredCategories",
+        "preferredCities",
+        "readingDepth",
+        "adaptiveLens",
+        "adaptiveActive",
+        "personalizationEnabled",
+        "newsletterDigests",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedArticle": {
+      "title": "SavedArticle",
+      "description": "Bookmarked article snapshot stored inside the user's private savedArticles subcollection.",
+      "type": "object",
+      "properties": {
+        "articleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Article identifier matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase UID matching parent userId."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Headline of the saved article."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Summary excerpt of the saved article."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Section category ID."
+        },
+        "categoryLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Arabic label of the section."
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Author or desk name."
+        },
+        "timestampShort": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Formatted publish timestamp."
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Canonical alhqyq.com URL."
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Article thumbnail or proxy path."
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when bookmarked (immutable)."
+        }
+      },
+      "required": [
+        "articleId",
+        "ownerId",
+        "title",
+        "subtitle",
+        "category",
+        "categoryLabel",
+        "authorName",
+        "timestampShort",
+        "sourceUrl",
+        "image",
+        "savedAt"
+      ]
+    },
+    "ArticleComment": {
+      "title": "ArticleComment",
+      "description": "Public reader comment on a specific newspaper article (no PII stored).",
+      "type": "object",
+      "properties": {
+        "articleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identifier of the article being commented on."
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the comment author."
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public display name of the reader."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000,
+          "description": "Comment body text."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when posted (immutable)."
+        }
+      },
+      "required": ["articleId", "authorId", "authorName", "content", "createdAt"]
+    },
+    "AudienceIdeaDoc": {
+      "title": "AudienceIdeaDoc",
+      "description": "Public audience story pitch submitted to the Smart Ideas Box with AI triage metadata (no PII).",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the pitch submitter."
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public display name of the reader."
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "City related to the story pitch."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200,
+          "description": "Headline of the pitched story."
+        },
+        "details": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2000,
+          "description": "Details and context of the pitched story."
+        },
+        "recommendedSection": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "AI-recommended newspaper section."
+        },
+        "editorialAngle": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "AI-generated editorial angle."
+        },
+        "priorityLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Editorial priority label."
+        },
+        "votesCount": {
+          "type": "number",
+          "description": "Total upvote counter incremented atomically with vote docs."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"],
+          "description": "Explicit public visibility marker for secure list query enforcement."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when submitted (immutable)."
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "city",
+        "title",
+        "details",
+        "recommendedSection",
+        "editorialAngle",
+        "priorityLabel",
+        "votesCount",
+        "visibility",
+        "createdAt"
+      ]
+    },
+    "IdeaVote": {
+      "title": "IdeaVote",
+      "description": "Single-user vote record under an audience idea to prevent duplicate voting and enforce atomic counter increments.",
+      "type": "object",
+      "properties": {
+        "voterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the voter matching document ID."
+        },
+        "ideaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent audience idea document ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the vote."
+        }
+      },
+      "required": ["voterId", "ideaId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Owner-only private reader account, preferences, and newsletter settings."
+    },
+    "/users/{userId}/savedArticles/{articleId}": {
+      "schema": { "$ref": "#/entities/SavedArticle" },
+      "description": "Owner-only subcollection of bookmarked articles."
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ArticleComment" },
+      "description": "Reader comments linked to articles (publicly readable by articleId, writable by verified signed-in users)."
+    },
+    "/ideas/{ideaId}": {
+      "schema": { "$ref": "#/entities/AudienceIdeaDoc" },
+      "description": "Audience story pitches submitted to the Smart Ideas Box."
+    },
+    "/ideas/{ideaId}/votes/{voterId}": {
+      "schema": { "$ref": "#/entities/IdeaVote" },
+      "description": "Per-user upvote records atomically paired with votesCount increments on the parent idea."
+    }
+  }
+}

@@ -20,12 +20,14 @@ export interface ReaderProfile {
 
 export interface AudienceIdea {
   id: string;
+  authorId?: string;
   authorName: string;
   city: string;
   title: string;
   details: string;
   createdAt: string;
   votes: number;
+  isCloud?: boolean;
   aiTriage?: {
     recommendedSection: string;
     editorialAngle: string;

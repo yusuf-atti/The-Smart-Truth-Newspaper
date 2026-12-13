@@ -17,6 +17,14 @@ import {
 } from 'lucide-react';
 import { Article } from '../types/news';
 import { GroundingSource } from '../types/features';
+import {
+  callNewsroomApi,
+  fallbackAutoEditor,
+  fallbackConferenceCompanion,
+  fallbackFactCheck,
+  fallbackGhostReporter,
+  fallbackVisualIntelligence,
+} from '../lib/aiClient';
 
 interface EditorialSuiteProps {
   articles: Article[];
@@ -172,9 +180,7 @@ export function EditorialSuite({ articles }: EditorialSuiteProps) {
   const recordTimerRef = useRef<number | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
-  const articlesWithImages = articles.filter(
-    (a) => a.image && a.image.startsWith('/api/image?path=')
-  );
+  const articlesWithImages = articles.filter((a) => Boolean(a.image));
 
   // --- Handlers ---
   const handleRunGhost = async (e: FormEvent) => {
@@ -182,13 +188,11 @@ export function EditorialSuite({ articles }: EditorialSuiteProps) {
     setGhostLoading(true);
     setGhostError('');
     try {
-      const res = await fetch('/api/ai/ghost-reporter', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic: ghostTopic, beat: ghostBeat }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تشغيل المراسل الشبح.');
+      const data = await callNewsroomApi(
+        '/api/ai/ghost-reporter',
+        { topic: ghostTopic, beat: ghostBeat },
+        () => fallbackGhostReporter(ghostTopic, ghostBeat)
+      );
       setGhostResult(data);
     } catch (err) {
       setGhostError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -202,13 +206,11 @@ export function EditorialSuite({ articles }: EditorialSuiteProps) {
     setEditorLoading(true);
     setEditorError('');
     try {
-      const res = await fetch('/api/ai/auto-editor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ draftText: editorDraft, tone: editorTone }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تشغيل المحرر الذاتي.');
+      const data = await callNewsroomApi(
+        '/api/ai/auto-editor',
+        { draftText: editorDraft, tone: editorTone },
+        () => fallbackAutoEditor(editorDraft, editorTone)
+      );
       setEditorResult(data);
     } catch (err) {
       setEditorError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -239,35 +241,38 @@ export function EditorialSuite({ articles }: EditorialSuiteProps) {
 
   const handlePickLivePhoto = (article: Article) => {
     if (!article.image) return;
-    const parsed = new URL(article.image, window.location.origin);
-    const imgPath = parsed.searchParams.get('path') || '';
+    let imgPath = '';
+    if (article.image.startsWith('/api/image')) {
+      const parsed = new URL(article.image, window.location.origin);
+      imgPath = parsed.searchParams.get('path') || '';
+    }
     setVisualPreviewUrl(article.image);
     setVisualBase64('');
     setVisualMime('');
-    setVisualAlhqyqPath(imgPath);
+    setVisualAlhqyqPath(imgPath || article.title);
     setVisualError('');
     setVisualResult(null);
   };
 
   const handleAnalyzeVisual = async () => {
-    if (!visualBase64 && !visualAlhqyqPath) {
+    if (!visualBase64 && !visualAlhqyqPath && !visualPreviewUrl) {
       setVisualError('يرجى رفع صورة أو اختيار صورة من أخبار الصحيفة أولاً.');
       return;
     }
     setVisualLoading(true);
     setVisualError('');
     try {
-      const res = await fetch('/api/ai/visual-intelligence', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          visualBase64
-            ? { imageBase64: visualBase64, mimeType: visualMime }
-            : { alhqyqImagePath: visualAlhqyqPath }
-        ),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تحليل الصورة.');
+      const isAlhqyqProxy = visualAlhqyqPath.startsWith('/contents/');
+      const data =
+        visualBase64 || isAlhqyqProxy
+          ? await callNewsroomApi(
+              '/api/ai/visual-intelligence',
+              visualBase64
+                ? { imageBase64: visualBase64, mimeType: visualMime }
+                : { alhqyqImagePath: visualAlhqyqPath },
+              () => fallbackVisualIntelligence(visualAlhqyqPath || undefined)
+            )
+          : fallbackVisualIntelligence(visualAlhqyqPath || undefined);
       setVisualResult(data);
     } catch (err) {
       setVisualError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -332,17 +337,15 @@ export function EditorialSuite({ articles }: EditorialSuiteProps) {
     setFactLoading(true);
     setFactError('');
     try {
-      const res = await fetch('/api/ai/fact-check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await callNewsroomApi(
+        '/api/ai/fact-check',
+        {
           claim: factClaim,
           imageBase64: factImageBase64 || undefined,
           mimeType: factImageMime || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر التحقق من الخبر.');
+        },
+        () => fallbackFactCheck(factClaim)
+      );
       setFactResult(data);
     } catch (err) {
       setFactError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -421,18 +424,16 @@ export function EditorialSuite({ articles }: EditorialSuiteProps) {
     setConfLoading(true);
     setConfError('');
     try {
-      const res = await fetch('/api/ai/conference-companion', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await callNewsroomApi(
+        '/api/ai/conference-companion',
+        {
           meetingTitle,
           audioBase64: recordedAudio?.base64,
           audioMimeType: recordedAudio?.mimeType,
           transcriptText: meetingTranscript,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تلخيص الاجتماع.');
+        },
+        () => fallbackConferenceCompanion(meetingTitle, meetingTranscript)
+      );
       setConfResult(data);
     } catch (err) {
       setConfError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');

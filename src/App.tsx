@@ -1,10 +1,31 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   ARTICLES as FALLBACK_ARTICLES,
   BREAKING_NEWS as FALLBACK_BREAKING,
 } from './data/articles';
 import { Article, BreakingItem, CategoryId, FontScale, ReaderComment } from './types/news';
 import { AudienceIdea, ReaderProfile, WorkspaceView } from './types/features';
+import {
+  CloudUserProfile,
+  auth,
+  createAudienceIdeaInCloud,
+  deleteArticleComment,
+  ensureUserProfile,
+  isFirebaseConfigured,
+  loadCommentsForArticle,
+  loadPublicIdeas,
+  loadSavedArticles,
+  postArticleComment,
+  removeSavedArticleFromCloud,
+  saveArticleToCloud,
+  signInWithGoogle,
+  signOutReader,
+  updateUserIdentity,
+  updateUserNewsletterDigests,
+  updateUserReaderPreferences,
+  upvoteAudienceIdeaAtomic,
+} from './lib/firebase';
 import { TopBar } from './components/TopBar';
 import { EditionBar } from './components/EditionBar';
 import { FrontPage } from './components/FrontPage';
@@ -14,6 +35,7 @@ import { StrategySuite } from './components/StrategySuite';
 import { ReaderSuite } from './components/ReaderSuite';
 import { Footer } from './components/Footer';
 import { AboutModal, SavedDrawer, SubscribeModal } from './components/Overlays';
+import { AuthModal } from './components/AuthModal';
 
 const STORAGE_KEYS = {
   saved: 'alhaqiqa_saved_articles_v2',
@@ -158,6 +180,15 @@ export default function App() {
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
   const [subscribeOpen, setSubscribeOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  // Firebase Auth & Cloud Profile state
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [cloudProfile, setCloudProfile] = useState<CloudUserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const hydratedProfileFromCloud = useRef(false);
 
   // Offline Mode state (Feature 15)
   const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(() =>
@@ -218,6 +249,126 @@ export default function App() {
     };
   }, []);
 
+  // Auth Readiness Gate: subscribe to Firebase Auth state (safe if unconfigured)
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthReady(true);
+      return;
+    }
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (!firebaseUser) {
+        setCloudProfile(null);
+        hydratedProfileFromCloud.current = false;
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Hydrate cloud profile + saved articles once auth is ready & user signed in
+  useEffect(() => {
+    if (!authReady || !user) return;
+    let cancelled = false;
+
+    const hydrateUserData = async () => {
+      try {
+        const { profile } = await ensureUserProfile(user, readerProfile);
+        if (cancelled) return;
+        setCloudProfile(profile);
+        hydratedProfileFromCloud.current = true;
+
+        setReaderProfile((prev) => ({
+          ...prev,
+          enabled: profile.personalizationEnabled,
+          preferredCategories: profile.preferredCategories,
+          preferredCities: profile.preferredCities,
+          readingDepth: profile.readingDepth,
+          adaptiveLens: profile.adaptiveLens || prev.adaptiveLens,
+          adaptiveActive: profile.adaptiveActive,
+        }));
+
+        const cloudSaved = await loadSavedArticles(user.uid);
+        if (cancelled) return;
+        if (cloudSaved.length > 0) {
+          setSavedIds((prev) => {
+            const merged = Array.from(new Set([...cloudSaved.map((a) => a.id), ...prev]));
+            return merged;
+          });
+          setSavedSnapshots((prev) => {
+            const next = { ...prev };
+            for (const item of cloudSaved) {
+              if (!next[item.id]) next[item.id] = item;
+            }
+            return next;
+          });
+        }
+      } catch (err) {
+        console.error('Failed to sync reader account data:', err);
+      }
+    };
+
+    void hydrateUserData();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, user?.uid]);
+
+  // Debounced sync of reader preferences to Firestore (>= 1.2s, skips initial hydration write)
+  useEffect(() => {
+    if (!authReady || !user || !hydratedProfileFromCloud.current) return;
+    const timer = window.setTimeout(() => {
+      void updateUserReaderPreferences(user.uid, readerProfile).catch(() => {
+        // Non-blocking background sync
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [authReady, user, readerProfile]);
+
+  // Load public Smart Ideas Box entries from Firestore once on startup
+  useEffect(() => {
+    if (!authReady || !isFirebaseConfigured) return;
+    let cancelled = false;
+    loadPublicIdeas()
+      .then((cloudIdeas) => {
+        if (cancelled || cloudIdeas.length === 0) return;
+        setIdeas((prev) => {
+          const seen = new Set(cloudIdeas.map((i) => i.id));
+          const merged = [...cloudIdeas, ...prev.filter((i) => !seen.has(i.id))];
+          return merged.sort((a, b) => b.votes - a.votes);
+        });
+      })
+      .catch(() => {
+        // Keep local/seed ideas on network offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady]);
+
+  // Load public comments for active article from Firestore
+  useEffect(() => {
+    if (!authReady || !selectedArticleId || !isFirebaseConfigured) return;
+    let cancelled = false;
+    loadCommentsForArticle(selectedArticleId)
+      .then((cloudComments) => {
+        if (cancelled) return;
+        setComments((prev) => {
+          const otherArticleComments = prev.filter(
+            (c) => c.articleId !== selectedArticleId
+          );
+          return [...cloudComments, ...otherArticleComments];
+        });
+      })
+      .catch(() => {
+        // Keep locally cached comments if offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, selectedArticleId]);
+
   const fetchFeed = useCallback(
     async (category: CategoryId, refresh = false) => {
       if (offlineMode || !navigator.onLine) {
@@ -239,7 +390,10 @@ export default function App() {
         if (refresh) params.set('refresh', '1');
 
         const res = await fetch(`/api/news?${params.toString()}`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          throw new Error(`Static mode (${res.status})`);
+        }
         const payload = (await res.json()) as {
           articles?: ApiArticleSummary[];
         };
@@ -503,6 +657,7 @@ export default function App() {
         setSavedDrawerOpen(false);
         setSubscribeOpen(false);
         setAboutOpen(false);
+        setAuthModalOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -541,16 +696,74 @@ export default function App() {
     return [...sameCategory, ...others].slice(0, 4);
   }, [selectedArticle, articles]);
 
+  const handleSignInGoogle = async () => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user')) {
+        setAuthError('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.');
+      } else if (msg.includes('popup-blocked')) {
+        setAuthError('حظر المتصفح النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة والمحاولة مجدداً.');
+      } else {
+        setAuthError('تعذر تسجيل الدخول عبر Google حالياً، يرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutReader();
+    setAuthModalOpen(false);
+  };
+
+  const handleUpdateProfileDetails = async (displayName: string, city: string) => {
+    if (!user) return;
+    await updateUserIdentity(user.uid, {
+      displayName,
+      city,
+      email: user.email || cloudProfile?.email || '',
+    });
+    setCloudProfile((prev) =>
+      prev ? { ...prev, displayName, city } : prev
+    );
+  };
+
+  const handleSaveNewsletterDigests = async (digests: string[]) => {
+    if (!user) return;
+    await updateUserNewsletterDigests(user.uid, digests);
+    setCloudProfile((prev) =>
+      prev ? { ...prev, newsletterDigests: digests } : prev
+    );
+  };
+
   const handleToggleSave = (id: string) => {
+    const alreadySaved = savedIds.includes(id);
+    const snapshot =
+      articleDetails[id] ?? articles.find((a) => a.id === id) ?? savedSnapshots[id];
+
     setSavedIds((prev) => {
       if (prev.includes(id)) return prev.filter((item) => item !== id);
-      const snapshot =
-        articleDetails[id] ?? articles.find((a) => a.id === id) ?? savedSnapshots[id];
       if (snapshot) {
         setSavedSnapshots((map) => ({ ...map, [id]: snapshot }));
       }
       return [id, ...prev];
     });
+
+    if (user) {
+      if (alreadySaved) {
+        void removeSavedArticleFromCloud(user.uid, id).catch(() => {
+          // Local state remains consistent
+        });
+      } else if (snapshot) {
+        void saveArticleToCloud(user.uid, snapshot).catch(() => {
+          // Local state remains consistent
+        });
+      }
+    }
   };
 
   const handleSelectWorkspace = (view: WorkspaceView) => {
@@ -585,19 +798,57 @@ export default function App() {
     setSelectedArticleId(id);
   };
 
-  const handleAddComment = (
+  const handleAddComment = async (
     articleId: string,
     authorName: string,
     content: string
   ) => {
-    const newComment: ReaderComment = {
-      id: `c-${Date.now()}`,
-      articleId,
-      authorName,
-      content,
-      createdAt: 'الآن',
-    };
-    setComments((prev) => [newComment, ...prev]);
+    if (!user) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const created = await postArticleComment(user.uid, authorName, articleId, content);
+    setComments((prev) => [created, ...prev]);
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!user) return;
+    await deleteArticleComment(commentId);
+    setComments((prev) => prev.filter((c) => c.id !== commentId));
+  };
+
+  const handleAddIdea = async (idea: AudienceIdea) => {
+    if (!user) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const saved = await createAudienceIdeaInCloud(user.uid, idea);
+    setIdeas((prev) => [saved, ...prev]);
+  };
+
+  const handleVoteIdea = async (id: string) => {
+    const target = ideas.find((i) => i.id === id);
+    if (!target) return;
+    if (target.isCloud) {
+      if (!user) {
+        setAuthModalOpen(true);
+        return;
+      }
+      const outcome = await upvoteAudienceIdeaAtomic(user.uid, id);
+      if (outcome === 'voted') {
+        setIdeas((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, votes: item.votes + 1 } : item
+          )
+        );
+      }
+      return;
+    }
+    setIdeas((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, votes: item.votes + 1 } : item
+      )
+    );
   };
 
   return (
@@ -608,7 +859,15 @@ export default function App() {
         onSelectWorkspace={handleSelectWorkspace}
         onSelectCategory={handleSelectCategory}
         onGoHome={handleGoHome}
-        onOpenSubscribe={() => setSubscribeOpen(true)}
+        authUser={
+          user
+            ? {
+                displayName: cloudProfile?.displayName || user.displayName || 'حسابي',
+                photoURL: user.photoURL,
+              }
+            : null
+        }
+        onOpenAuth={() => setAuthModalOpen(true)}
       />
 
       <EditionBar
@@ -635,6 +894,7 @@ export default function App() {
         onToggleTheme={() => setIsDark((prev) => !prev)}
         isRefreshing={isRefreshing}
         onRefresh={() => void fetchFeed(activeCategory, true)}
+        onOpenSubscribe={() => setSubscribeOpen(true)}
       />
 
       <div className="flex-1">
@@ -651,6 +911,10 @@ export default function App() {
             onChangeFontScale={setFontScale}
             comments={comments.filter((c) => c.articleId === selectedArticle.id)}
             onAddComment={handleAddComment}
+            onDeleteComment={handleDeleteComment}
+            currentUserId={user?.uid}
+            currentUserName={cloudProfile?.displayName || user?.displayName || undefined}
+            onOpenAuth={() => setAuthModalOpen(true)}
           />
         ) : workspaceView === 'editorial' ? (
           <EditorialSuite articles={displayedArticles} />
@@ -658,14 +922,12 @@ export default function App() {
           <StrategySuite
             articles={displayedArticles}
             ideas={ideas}
-            onAddIdea={(idea) => setIdeas((prev) => [idea, ...prev])}
-            onVoteIdea={(id) =>
-              setIdeas((prev) =>
-                prev.map((item) =>
-                  item.id === id ? { ...item, votes: item.votes + 1 } : item
-                )
-              )
-            }
+            onAddIdea={handleAddIdea}
+            onVoteIdea={handleVoteIdea}
+            isSignedIn={Boolean(user)}
+            currentUserName={cloudProfile?.displayName || user?.displayName || undefined}
+            currentUserCity={cloudProfile?.city || undefined}
+            onOpenAuth={() => setAuthModalOpen(true)}
           />
         ) : workspaceView === 'reader' ? (
           <ReaderSuite
@@ -732,9 +994,28 @@ export default function App() {
       <SubscribeModal
         open={subscribeOpen}
         onClose={() => setSubscribeOpen(false)}
+        defaultEmail={cloudProfile?.email || user?.email || undefined}
+        initialDigests={cloudProfile?.newsletterDigests}
+        onSaveDigests={user ? handleSaveNewsletterDigests : undefined}
       />
 
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        user={user}
+        cloudProfile={cloudProfile}
+        authLoading={authLoading}
+        authError={authError}
+        savedCount={savedIds.length}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOut={handleSignOut}
+        onUpdateProfileDetails={handleUpdateProfileDetails}
+        onOpenSaved={() => setSavedDrawerOpen(true)}
+        onOpenSubscribe={() => setSubscribeOpen(true)}
+        onOpenPersonalization={() => handleSelectWorkspace('reader')}
+      />
     </div>
   );
 }

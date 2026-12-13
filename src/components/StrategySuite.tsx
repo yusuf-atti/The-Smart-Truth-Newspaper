@@ -13,12 +13,24 @@ import {
 } from 'lucide-react';
 import { Article } from '../types/news';
 import { AudienceIdea, GroundingSource } from '../types/features';
+import {
+  callNewsroomApi,
+  fallbackIdeasBox,
+  fallbackImpactMeter,
+  fallbackLivingArchive,
+  fallbackPredictiveRoom,
+  fallbackWriterCoach,
+} from '../lib/aiClient';
 
 interface StrategySuiteProps {
   articles: Article[];
   ideas: AudienceIdea[];
-  onAddIdea: (idea: AudienceIdea) => void;
-  onVoteIdea: (id: string) => void;
+  onAddIdea: (idea: AudienceIdea) => Promise<void> | void;
+  onVoteIdea: (id: string) => Promise<void> | void;
+  isSignedIn: boolean;
+  currentUserName?: string;
+  currentUserCity?: string;
+  onOpenAuth: () => void;
 }
 
 type StrategyToolId = 'predictive' | 'impact' | 'writer' | 'ideas' | 'archive';
@@ -70,6 +82,10 @@ export function StrategySuite({
   ideas,
   onAddIdea,
   onVoteIdea,
+  isSignedIn,
+  currentUserName,
+  currentUserCity,
+  onOpenAuth,
 }: StrategySuiteProps) {
   const [activeTool, setActiveTool] = useState<StrategyToolId>('predictive');
 
@@ -106,8 +122,8 @@ export function StrategySuite({
   } | null>(null);
 
   // 4. Smart Ideas Box
-  const [ideaAuthor, setIdeaAuthor] = useState('');
-  const [ideaCity, setIdeaCity] = useState('الرياض');
+  const [ideaAuthor, setIdeaAuthor] = useState(currentUserName ?? '');
+  const [ideaCity, setIdeaCity] = useState(currentUserCity || 'الرياض');
   const [ideaTitle, setIdeaTitle] = useState('');
   const [ideaDetails, setIdeaDetails] = useState('');
   const [ideaLoading, setIdeaLoading] = useState(false);
@@ -154,16 +170,12 @@ export function StrategySuite({
     setPredLoading(true);
     setPredError('');
     try {
-      const res = await fetch('/api/ai/predictive-room', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          headlines: articles.slice(0, 12).map((a) => a.title),
-          focusArea,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تشغيل الغرفة التنبؤية.');
+      const headlines = articles.slice(0, 12).map((a) => a.title);
+      const data = await callNewsroomApi(
+        '/api/ai/predictive-room',
+        { headlines, focusArea },
+        () => fallbackPredictiveRoom(headlines, focusArea)
+      );
       setPredResult(data);
     } catch (err) {
       setPredError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -181,16 +193,12 @@ export function StrategySuite({
     setImpactLoading(true);
     setImpactError('');
     try {
-      const res = await fetch('/api/ai/impact-meter', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: target.title,
-          content: target.body.join('\n') || target.subtitle,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر حساب مقياس الأثر.');
+      const content = target.body.join('\n') || target.subtitle;
+      const data = await callNewsroomApi(
+        '/api/ai/impact-meter',
+        { title: target.title, content },
+        () => fallbackImpactMeter(target.title, content)
+      );
       setImpactResult(data);
     } catch (err) {
       setImpactError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -208,17 +216,16 @@ export function StrategySuite({
     setCoachLoading(true);
     setCoachError('');
     try {
-      const res = await fetch('/api/ai/writer-coach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const sampleText = target.body.join('\n') || target.subtitle;
+      const data = await callNewsroomApi(
+        '/api/ai/writer-coach',
+        {
           writerName: target.author.name,
           sampleTitle: target.title,
-          sampleText: target.body.join('\n') || target.subtitle,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تحليل أداء الكاتب.');
+          sampleText,
+        },
+        () => fallbackWriterCoach(target.author.name, target.title)
+      );
       setCoachResult(data);
     } catch (err) {
       setCoachError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -229,36 +236,38 @@ export function StrategySuite({
 
   const handleSubmitIdea = async (e: FormEvent) => {
     e.preventDefault();
-    if (ideaTitle.trim().length < 4 || ideaDetails.trim().length < 10) {
-      setIdeaError('يرجى كتابة عنوان وتفاصيل واضحة للمقترح.');
+    if (!isSignedIn) {
+      onOpenAuth();
+      return;
+    }
+    if (ideaTitle.trim().length < 5 || ideaDetails.trim().length < 10) {
+      setIdeaError('يرجى كتابة عنوان (٥ أحرف على الأقل) وتفاصيل واضحة للمقترح.');
       return;
     }
     setIdeaLoading(true);
     setIdeaError('');
     try {
-      const res = await fetch('/api/ai/ideas-box', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const triage = await callNewsroomApi(
+        '/api/ai/ideas-box',
+        {
           title: ideaTitle.trim(),
           details: ideaDetails.trim(),
           city: ideaCity.trim(),
-        }),
-      });
-      const triage = await res.json();
-      if (!res.ok) throw new Error(triage.error || 'تعذر تحليل المقترح.');
+        },
+        () => fallbackIdeasBox(ideaTitle.trim(), ideaDetails.trim(), ideaCity.trim())
+      );
 
       const newIdea: AudienceIdea = {
         id: `idea-${Date.now()}`,
-        authorName: ideaAuthor.trim() || 'قارئ صحيفة الحقيقة',
-        city: ideaCity.trim() || 'المملكة',
+        authorName: ideaAuthor.trim() || currentUserName || 'قارئ صحيفة الحقيقة',
+        city: ideaCity.trim() || currentUserCity || 'المملكة',
         title: ideaTitle.trim(),
         details: ideaDetails.trim(),
         createdAt: 'الآن',
         votes: 1,
         aiTriage: triage,
       };
-      onAddIdea(newIdea);
+      await onAddIdea(newIdea);
       setIdeaTitle('');
       setIdeaDetails('');
     } catch (err) {
@@ -280,17 +289,16 @@ export function StrategySuite({
     setArchiveLoading(true);
     setArchiveError('');
     try {
-      const res = await fetch('/api/ai/living-archive', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const content = target.body.join('\n') || target.subtitle;
+      const data = await callNewsroomApi(
+        '/api/ai/living-archive',
+        {
           title: target.title,
           publishedAt: target.publishedAt,
-          content: target.body.join('\n') || target.subtitle,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر إعادة تدوير المحتوى.');
+          content,
+        },
+        () => fallbackLivingArchive(target.title, content)
+      );
       setArchiveResult(data);
     } catch (err) {
       setArchiveError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');

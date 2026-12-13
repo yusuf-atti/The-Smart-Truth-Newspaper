@@ -14,6 +14,12 @@ import {
 import { Article } from '../types/news';
 import { CATEGORIES } from '../data/articles';
 import { GroundingSource, ReaderProfile } from '../types/features';
+import {
+  callNewsroomApi,
+  fallbackAdaptiveHeadlines,
+  fallbackAudioBriefScript,
+  fallbackSourceBot,
+} from '../lib/aiClient';
 
 interface ReaderSuiteProps {
   articles: Article[];
@@ -155,13 +161,11 @@ export function ReaderSuite({
         title: a.title,
         subtitle: a.subtitle,
       }));
-      const res = await fetch('/api/ai/adaptive-headlines', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ persona: selectedLens, items: targetItems }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تكييف العناوين.');
+      const data = await callNewsroomApi(
+        '/api/ai/adaptive-headlines',
+        { persona: selectedLens, items: targetItems },
+        () => fallbackAdaptiveHeadlines(targetItems, selectedLens)
+      );
 
       const map: Record<string, { adaptedTitle: string; whyItMatters: string }> = {};
       for (const item of data.adapted ?? []) {
@@ -187,21 +191,26 @@ export function ReaderSuite({
         categoryLabel: a.categoryLabel,
         subtitle: a.subtitle,
       }));
-      const res = await fetch('/api/ai/audio-brief', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ headlines, voiceName }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر توليد الموجز الصوتي.');
+      const data = await callNewsroomApi<{
+        script: string;
+        audioBase64?: string;
+        browserSpeechOnly?: boolean;
+      }>(
+        '/api/ai/audio-brief',
+        { headlines, voiceName },
+        () => fallbackAudioBriefScript(headlines)
+      );
 
-      const binary = atob(data.audioBase64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
+      let audioUrl = '';
+      if (data.audioBase64) {
+        const binary = atob(data.audioBase64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: 'audio/wav' });
+        audioUrl = URL.createObjectURL(blob);
       }
-      const blob = new Blob([bytes], { type: 'audio/wav' });
-      const audioUrl = URL.createObjectURL(blob);
 
       setAudioBrief({
         script: data.script,
@@ -215,6 +224,21 @@ export function ReaderSuite({
       setAudioError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
     } finally {
       setAudioLoading(false);
+    }
+  };
+
+  const handleBrowserSpeak = (scriptText: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(scriptText);
+    utterance.lang = 'ar-SA';
+    utterance.rate = playbackRate;
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handleBrowserStopSpeak = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
     }
   };
 
@@ -258,16 +282,14 @@ export function ReaderSuite({
     setSourceLoading(true);
     setSourceError('');
     try {
-      const res = await fetch('/api/ai/source-bot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await callNewsroomApi(
+        '/api/ai/source-bot',
+        {
           title: target.title,
           content: target.body.join('\n') || target.subtitle,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر تشغيل روبوت المصادر.');
+        },
+        () => fallbackSourceBot(target.title)
+      );
       setSourceResult(data);
     } catch (err) {
       setSourceError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
@@ -570,23 +592,45 @@ export function ReaderSuite({
                     </div>
                   </div>
 
-                  <audio
-                    ref={audioRef}
-                    controls
-                    src={audioBrief.audioUrl}
-                    className="w-full"
-                  />
+                  {audioBrief.audioUrl ? (
+                    <>
+                      <audio
+                        ref={audioRef}
+                        controls
+                        src={audioBrief.audioUrl}
+                        className="w-full"
+                      />
 
-                  <div className="flex justify-end">
-                    <a
-                      href={audioBrief.audioUrl}
-                      download="alhqyq-daily-brief.wav"
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[#991B1B] dark:text-red-400 hover:underline"
-                    >
-                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>تنزيل النشرة الصوتية (WAV)</span>
-                    </a>
-                  </div>
+                      <div className="flex justify-end">
+                        <a
+                          href={audioBrief.audioUrl}
+                          download="alhqyq-daily-brief.wav"
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#991B1B] dark:text-red-400 hover:underline"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>تنزيل النشرة الصوتية (WAV)</span>
+                        </a>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleBrowserSpeak(audioBrief.script)}
+                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 transition-colors min-h-[38px]"
+                      >
+                        <Headphones className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>تشغيل القراءة الصوتية بالمتصفح</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBrowserStopSpeak}
+                        className="px-3.5 py-2 text-xs font-medium border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:border-neutral-950 dark:hover:border-neutral-300 transition-colors min-h-[38px]"
+                      >
+                        إيقاف
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div>

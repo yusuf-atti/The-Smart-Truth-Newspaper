@@ -1,0 +1,367 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidArticleId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 60));
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'city',
+          'preferredCategories',
+          'preferredCities',
+          'readingDepth',
+          'adaptiveLens',
+          'adaptiveActive',
+          'personalizationEnabled',
+          'newsletterDigests',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'city',
+          'preferredCategories',
+          'preferredCities',
+          'readingDepth',
+          'adaptiveLens',
+          'adaptiveActive',
+          'personalizationEnabled',
+          'newsletterDigests',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() <= 160
+        && data.city is string
+        && data.city.size() <= 40
+        && isBoundedStringList(data.preferredCategories, 12)
+        && isBoundedStringList(data.preferredCities, 12)
+        && data.readingDepth is string
+        && data.readingDepth in ['brief', 'balanced', 'deep']
+        && data.adaptiveLens is string
+        && data.adaptiveLens.size() <= 120
+        && data.adaptiveActive is bool
+        && data.personalizationEnabled is bool
+        && isBoundedStringList(data.newsletterDigests, 5)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedArticle(data, userId, articleId) {
+      return data.keys().hasAll([
+          'articleId',
+          'ownerId',
+          'title',
+          'subtitle',
+          'category',
+          'categoryLabel',
+          'authorName',
+          'timestampShort',
+          'sourceUrl',
+          'image',
+          'savedAt'
+        ])
+        && data.keys().hasOnly([
+          'articleId',
+          'ownerId',
+          'title',
+          'subtitle',
+          'category',
+          'categoryLabel',
+          'authorName',
+          'timestampShort',
+          'sourceUrl',
+          'image',
+          'savedAt'
+        ])
+        && data.articleId == articleId
+        && isValidArticleId(data.articleId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && data.subtitle is string
+        && data.subtitle.size() <= 600
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 32
+        && data.categoryLabel is string
+        && data.categoryLabel.size() >= 1
+        && data.categoryLabel.size() <= 60
+        && data.authorName is string
+        && data.authorName.size() <= 100
+        && data.timestampShort is string
+        && data.timestampShort.size() <= 60
+        && data.sourceUrl is string
+        && data.sourceUrl.size() <= 300
+        && data.image is string
+        && data.image.size() <= 300
+        && data.savedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll(['articleId', 'authorId', 'authorName', 'content', 'createdAt'])
+        && data.keys().hasOnly(['articleId', 'authorId', 'authorName', 'content', 'createdAt'])
+        && isValidArticleId(data.articleId)
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && data.content is string
+        && data.content.size() >= 2
+        && data.content.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIdea(data) {
+      return data.keys().hasAll([
+          'authorId',
+          'authorName',
+          'city',
+          'title',
+          'details',
+          'recommendedSection',
+          'editorialAngle',
+          'priorityLabel',
+          'votesCount',
+          'visibility',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId',
+          'authorName',
+          'city',
+          'title',
+          'details',
+          'recommendedSection',
+          'editorialAngle',
+          'priorityLabel',
+          'votesCount',
+          'visibility',
+          'createdAt'
+        ])
+        && isValidId(data.authorId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && data.city is string
+        && data.city.size() >= 1
+        && data.city.size() <= 60
+        && data.title is string
+        && data.title.size() >= 5
+        && data.title.size() <= 200
+        && data.details is string
+        && data.details.size() >= 10
+        && data.details.size() <= 2000
+        && data.recommendedSection is string
+        && data.recommendedSection.size() <= 80
+        && data.editorialAngle is string
+        && data.editorialAngle.size() <= 500
+        && data.priorityLabel is string
+        && data.priorityLabel.size() <= 40
+        && data.votesCount is int
+        && data.votesCount >= 1
+        && data.votesCount <= 1000000
+        && data.visibility is string
+        && data.visibility == 'public'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIdeaVote(data, ideaId, voterId) {
+      return data.keys().hasAll(['voterId', 'ideaId', 'createdAt'])
+        && data.keys().hasOnly(['voterId', 'ideaId', 'createdAt'])
+        && data.voterId == request.auth.uid
+        && data.voterId == voterId
+        && isValidId(data.voterId)
+        && data.ideaId == ideaId
+        && isValidId(data.ideaId)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection 1: Private User Profiles (Strict PII Isolation) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update display profile or city
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'city', 'email', 'updatedAt'])
+          // Action 2: Update Tell Me the Truth & Adaptive Headlines preferences
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'preferredCategories',
+            'preferredCities',
+            'readingDepth',
+            'adaptiveLens',
+            'adaptiveActive',
+            'personalizationEnabled',
+            'updatedAt'
+          ])
+          // Action 3: Update newsletter digest subscriptions
+          || incoming().diff(existing()).affectedKeys().hasOnly(['newsletterDigests', 'updatedAt'])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Subcollection: Owner-only Saved Articles (Master Gate verified via parent user doc)
+      match /savedArticles/{articleId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidArticleId(articleId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidArticleId(articleId)
+          && isValidSavedArticle(incoming(), userId, articleId)
+          && incoming().savedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidArticleId(articleId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    // --- Collection 2: Public Article Comments (Zero PII) ---
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if existing().articleId is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(commentId)
+        && isValidComment(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(commentId)
+        && existing().authorId == request.auth.uid;
+    }
+
+    // --- Collection 3: Smart Ideas Box (Zero PII + Atomic Upvote Guarantee) ---
+    match /ideas/{ideaId} {
+      allow get: if isValidId(ideaId);
+      allow list: if existing().visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(ideaId)
+        && isValidIdea(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().votesCount == 1
+        && incoming().visibility == 'public'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(ideaId)
+        && isValidIdea(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().visibility == existing().visibility
+        && (
+          // Action: Atomic +1 upvote paired with per-user vote record
+          incoming().diff(existing()).affectedKeys().hasOnly(['votesCount'])
+          && incoming().votesCount == existing().votesCount + 1
+          && !exists(/databases/$(database)/documents/ideas/$(ideaId)/votes/$(request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/ideas/$(ideaId)/votes/$(request.auth.uid))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(ideaId)
+        && existing().authorId == request.auth.uid;
+
+      // Subcollection: Per-user vote records (Master Gate + Atomicity Guarantee)
+      match /votes/{voterId} {
+        allow get: if isOwner(voterId) && isValidId(ideaId) && isValidId(voterId);
+        allow list: if false;
+
+        allow create: if isOwner(voterId)
+          && isValidId(ideaId)
+          && isValidId(voterId)
+          && isValidIdeaVote(incoming(), ideaId, voterId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/ideas/$(ideaId))
+          && getAfter(/databases/$(database)/documents/ideas/$(ideaId)).data.votesCount
+            == get(/databases/$(database)/documents/ideas/$(ideaId)).data.votesCount + 1;
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}
