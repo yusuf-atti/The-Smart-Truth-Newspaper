@@ -1,0 +1,6 @@
+{
+  "name": "صحيفة الحقيقة الإلكترونية",
+  "description": "صحيفة عربية يومية مستقلة تعنى بالأخبار العاجلة، التحليلات السياسية، الاقتصاد، التقنية، الثقافة، والتحقيقات الاستقصائية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
